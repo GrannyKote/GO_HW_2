@@ -5,13 +5,13 @@ import (
 	"errors"
 	"net/http"
 
-	"ledger/ledger"
+	ledger "ledger/service"
 )
 
-type Handler struct{}
+type Handler struct{ service ledger.Service }
 
-func NewHandler() *Handler {
-	return &Handler{}
+func NewHandler(s ledger.Service) *Handler {
+	return &Handler{service: s}
 }
 
 func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
@@ -22,13 +22,14 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tx := TransactionFromCreateRequest(req)
-	if err := tx.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
 
-	created, err := ledger.AddTransaction(tx)
+	created, err := h.service.AddTransaction(tx)
 	if err != nil {
+		var validation ledger.ValidationError
+		if errors.As(err, &validation) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if errors.Is(err, ledger.ErrBudgetExceeded) {
 			writeError(w, http.StatusConflict, "budget exceeded")
 			return
@@ -41,7 +42,7 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
-	items, err := ledger.ListTransactions()
+	items, err := h.service.ListTransactions()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
@@ -61,12 +62,13 @@ func (h *Handler) SetBudget(w http.ResponseWriter, r *http.Request) {
 	}
 
 	b := BudgetFromCreateRequest(req)
-	if err := b.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
 
-	if err := ledger.SetBudget(b); err != nil {
+	if err := h.service.SetBudget(b); err != nil {
+		var validation ledger.ValidationError
+		if errors.As(err, &validation) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
@@ -75,7 +77,7 @@ func (h *Handler) SetBudget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListBudgets(w http.ResponseWriter, r *http.Request) {
-	items, err := ledger.ListBudgets()
+	items, err := h.service.ListBudgets()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
@@ -90,13 +92,14 @@ func (h *Handler) ListBudgets(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ReportSummary(w http.ResponseWriter, r *http.Request) {
 	from := r.URL.Query().Get("from")
 	to := r.URL.Query().Get("to")
-	if err := ledger.ValidateReportRange(from, to); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
 
-	summary, err := ledger.GetReportSummary(r.Context(), from, to)
+	summary, err := h.service.GetReportSummary(r.Context(), from, to)
 	if err != nil {
+		var validation ledger.ValidationError
+		if errors.As(err, &validation) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}

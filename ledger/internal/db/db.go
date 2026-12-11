@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -30,7 +31,7 @@ func envOr(key, fallback string) string {
 }
 
 // Open connects to PostgreSQL and configures the connection pool.
-func Open(dsn string) (*sql.DB, error) {
+func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 	conn, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -39,7 +40,7 @@ func Open(dsn string) (*sql.DB, error) {
 	conn.SetMaxIdleConns(5)
 	conn.SetConnMaxLifetime(30 * time.Minute)
 
-	if err := conn.Ping(); err != nil {
+	if err := conn.PingContext(ctx); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}

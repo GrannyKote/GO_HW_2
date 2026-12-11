@@ -1,6 +1,6 @@
 package api
 
-import "ledger/ledger"
+import ledger "ledger/service"
 
 type CreateTransactionRequest struct {
 	Amount      float64 `json:"amount"`

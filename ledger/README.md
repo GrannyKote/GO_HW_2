@@ -1,6 +1,6 @@
 # Ledger
 
-Бизнес-логика, PostgreSQL и Redis-кеш. Gateway импортирует пакет `ledger/ledger` и использует те же функции хранения.
+Бизнес-логика, PostgreSQL и Redis-кеш. Gateway импортирует пакет `ledger/service` (интерфейс сервиса) и `ledger/app` (фабрика) и использует те же функции хранения.
 
 ## PostgreSQL и миграции (Goose)
 

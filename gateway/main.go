@@ -6,17 +6,18 @@ import (
 	"net/http"
 
 	"gateway/internal/api"
-	"ledger/ledger"
+	"ledger/app"
 )
 
 func main() {
 	ctx := context.Background()
-	if err := ledger.Init(ctx); err != nil {
+	svc, closeFn, err := app.New(ctx)
+	if err != nil {
 		log.Fatalf("init ledger storage: %v", err)
 	}
-	defer ledger.Close()
+	defer closeFn()
 
-	h := api.NewHandler()
+	h := api.NewHandler(svc)
 	addr := ":8080"
 	log.Printf("Gateway listening on %s", addr)
 	if err := http.ListenAndServe(addr, api.NewRouter(h)); err != nil {

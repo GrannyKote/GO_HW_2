@@ -10,8 +10,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-var client *redis.Client
-
 // Init connects to Redis using environment variables.
 func Init(ctx context.Context) (*redis.Client, error) {
 	addr := envOr("REDIS_ADDR", "localhost:6379")
@@ -26,23 +24,10 @@ func Init(ctx context.Context) (*redis.Client, error) {
 		DB:       dbNum,
 	})
 	if err := c.Ping(ctx).Err(); err != nil {
+		_ = c.Close()
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
-	client = c
 	return c, nil
-}
-
-// Client returns the initialized Redis client.
-func Client() *redis.Client {
-	return client
-}
-
-// Close shuts down the Redis client.
-func Close() {
-	if client != nil {
-		_ = client.Close()
-		client = nil
-	}
 }
 
 func envOr(key, fallback string) string {

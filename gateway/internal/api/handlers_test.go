@@ -11,21 +11,25 @@ import (
 	"strings"
 	"testing"
 
-	"ledger/ledger"
+	ledger "ledger/service"
+	"ledger/testutil"
 )
 
 const jsonContentTypeHeader = "application/json; charset=utf-8"
 
 var integrationReady bool
 
+var testService ledger.Service
+
 func TestMain(m *testing.M) {
-	if err := ledger.Init(context.Background()); err != nil {
-		integrationReady = false
-	} else {
-		integrationReady = true
-	}
+	var closeFn func()
+	var err error
+	testService, resetIntegration, closeFn, err = testutil.New(context.Background())
+	integrationReady = err == nil
 	code := m.Run()
-	ledger.Close()
+	if closeFn != nil {
+		closeFn()
+	}
 	os.Exit(code)
 }
 
@@ -37,7 +41,7 @@ func requireIntegration(t *testing.T) {
 }
 
 func newTestServer() *httptest.Server {
-	h := NewHandler()
+	h := NewHandler(testService)
 	return httptest.NewServer(NewRouter(h))
 }
 
@@ -61,10 +65,10 @@ func TestBudgetAPI(t *testing.T) {
 	t.Run("POST /api/budgets", func(t *testing.T) {
 		t.Run("ok", func(t *testing.T) {
 			requireIntegration(t)
-			if err := ledger.Reset(); err != nil {
+			if err := resetIntegration(); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = ledger.Reset() })
+			t.Cleanup(func() { _ = resetIntegration() })
 
 			srv := newTestServer()
 			t.Cleanup(srv.Close)
@@ -114,10 +118,10 @@ func TestBudgetAPI(t *testing.T) {
 
 		t.Run("bad_limit", func(t *testing.T) {
 			requireIntegration(t)
-			if err := ledger.Reset(); err != nil {
+			if err := resetIntegration(); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = ledger.Reset() })
+			t.Cleanup(func() { _ = resetIntegration() })
 
 			srv := newTestServer()
 			t.Cleanup(srv.Close)
@@ -140,10 +144,10 @@ func TestBudgetAPI(t *testing.T) {
 
 		t.Run("bad_json", func(t *testing.T) {
 			requireIntegration(t)
-			if err := ledger.Reset(); err != nil {
+			if err := resetIntegration(); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = ledger.Reset() })
+			t.Cleanup(func() { _ = resetIntegration() })
 
 			srv := newTestServer()
 			t.Cleanup(srv.Close)
@@ -169,10 +173,10 @@ func TestTransactionAPI(t *testing.T) {
 	t.Run("flow", func(t *testing.T) {
 		t.Run("ok", func(t *testing.T) {
 			requireIntegration(t)
-			if err := ledger.Reset(); err != nil {
+			if err := resetIntegration(); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = ledger.Reset() })
+			t.Cleanup(func() { _ = resetIntegration() })
 
 			srv := newTestServer()
 			t.Cleanup(srv.Close)
@@ -232,10 +236,10 @@ func TestTransactionAPI(t *testing.T) {
 
 		t.Run("exceeded", func(t *testing.T) {
 			requireIntegration(t)
-			if err := ledger.Reset(); err != nil {
+			if err := resetIntegration(); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = ledger.Reset() })
+			t.Cleanup(func() { _ = resetIntegration() })
 
 			srv := newTestServer()
 			t.Cleanup(srv.Close)
@@ -260,7 +264,7 @@ func TestTransactionAPI(t *testing.T) {
 				t.Fatalf("error: want %q, got %q", "budget exceeded", got)
 			}
 
-			list, err := ledger.ListTransactions()
+			list, err := testService.ListTransactions()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -275,7 +279,7 @@ func TestTransactionAPI(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/transactions", bytes.NewReader([]byte("{")))
 			req.Header.Set("Content-Type", jsonContentTypeHeader)
 			rec := httptest.NewRecorder()
-			NewHandler().CreateTransaction(rec, req)
+			NewHandler(testService).CreateTransaction(rec, req)
 
 			res := rec.Result()
 			defer res.Body.Close()
@@ -289,3 +293,5 @@ func TestTransactionAPI(t *testing.T) {
 		})
 	})
 }
+
+var resetIntegration func() error

@@ -7,15 +7,17 @@ import (
 	"log"
 	"os"
 
-	"ledger/ledger"
+	"ledger/app"
+	ledger "ledger/service"
 )
 
 func main() {
 	ctx := context.Background()
-	if err := ledger.Init(ctx); err != nil {
+	svc, closeFn, err := app.New(ctx)
+	if err != nil {
 		log.Fatalf("init ledger: %v", err)
 	}
-	defer ledger.Close()
+	defer closeFn()
 
 	fmt.Println("Ledger service started")
 
@@ -25,18 +27,18 @@ func main() {
 	}
 	defer f.Close()
 
-	if err := ledger.LoadBudgets(bufio.NewReader(f)); err != nil {
+	if err := svc.LoadBudgets(bufio.NewReader(f)); err != nil {
 		log.Fatalf("load budgets: %v", err)
 	}
 	fmt.Println("Budgets loaded from budgets.json")
 
-	if err := ledger.SetBudget(ledger.Budget{Category: "transport", Limit: 2500}); err != nil {
+	if err := svc.SetBudget(ledger.Budget{Category: "transport", Limit: 2500}); err != nil {
 		log.Fatalf("set budget: %v", err)
 	}
 	fmt.Println("SetBudget: transport limit updated to 2500")
 
 	tryAdd := func(label string, tx ledger.Transaction) {
-		if _, err := ledger.AddTransaction(tx); err != nil {
+		if _, err := svc.AddTransaction(tx); err != nil {
 			fmt.Printf("%s: rejected — %v\n", label, err)
 			return
 		}
@@ -57,7 +59,7 @@ func main() {
 	})
 
 	fmt.Println("Transactions:")
-	txs, err := ledger.ListTransactions()
+	txs, err := svc.ListTransactions()
 	if err != nil {
 		log.Fatalf("list transactions: %v", err)
 	}
