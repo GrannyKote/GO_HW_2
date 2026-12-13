@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var ErrBudgetExceeded = errors.New("budget exceeded")
@@ -14,17 +15,18 @@ func (e ValidationError) Error() string { return e.Err.Error() }
 func (e ValidationError) Unwrap() error { return e.Err }
 
 type BudgetRepository interface {
-	SetBudget(Budget) error
-	GetBudget(string) (Budget, error)
-	ListBudgets() ([]Budget, error)
+	SetBudget(context.Context, Budget) error
+	GetBudget(context.Context, string) (Budget, error)
+	ListBudgets(context.Context) ([]Budget, error)
 }
 type ExpenseRepository interface {
-	AddTransaction(Transaction) (Transaction, error)
-	ListTransactions() ([]Transaction, error)
-	SumByCategory(string) (float64, error)
+	AddTransaction(context.Context, Transaction) (Transaction, error)
+	ListTransactions(context.Context) ([]Transaction, error)
+	SumByCategory(context.Context, string) (float64, error)
 }
 type ReportRepository interface {
-	GetReportSummary(context.Context, string, string) (ReportSummary, error)
+	ListCategories(context.Context, time.Time, time.Time) ([]string, error)
+	SumForPeriod(context.Context, string, time.Time, time.Time) (float64, error)
 }
 
 // ReportCategoryRow is spending aggregated for one category.

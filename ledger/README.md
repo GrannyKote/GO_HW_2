@@ -1,6 +1,6 @@
 # Ledger
 
-Бизнес-логика, PostgreSQL и Redis-кеш. Gateway импортирует пакет `ledger/service` (интерфейс сервиса) и `ledger/app` (фабрика) и использует те же функции хранения.
+Бизнес-логика, PostgreSQL и Redis-кеш. Gateway импортирует пакет `ledger/service` (интерфейс сервиса) и `ledger/app` (фабрика) и вызывает методы сервиса с контекстом.
 
 ## PostgreSQL и миграции (Goose)
 
@@ -58,9 +58,11 @@ $env:REDIS_ADDR = "localhost:6379"
 go run .
 ```
 
-При успешном старте в логе: подключение к PostgreSQL и Redis. Данные транзакций и бюджетов сохраняются в БД и переживают перезапуск.
+Фабрика проверяет подключения к PostgreSQL и Redis при запуске. Данные транзакций и бюджетов сохраняются в БД и переживают перезапуск.
 
 ## Кеш
 
-- `ListBudgets()` — ключ `budgets:all`, TTL ~20 с; после `SetBudget` ключ удаляется.
-- `GetReportSummary(from, to)` — ключ `report:summary:<from>:<to>`, TTL 30 с.
+- `ListBudgets(ctx)` — ключ `budgets:all`, TTL ~20 с; после `SetBudget(ctx, budget)` ключ удаляется.
+- `GetReportSummary(ctx, from, to)` — параллельный расчёт без кеша: категории через DISTINCT, отдельная горутина на категорию, сбор после WaitGroup. Все SQL-запросы учитывают контекст. Heartbeat с тикером 400 мс прекращается при завершении или отмене.
+
+Подробности и проверки: [корневой README](../README.md#сводный-отчёт).

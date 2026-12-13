@@ -24,7 +24,11 @@ var testService ledger.Service
 func TestMain(m *testing.M) {
 	var closeFn func()
 	var err error
-	testService, resetIntegration, closeFn, err = testutil.New(context.Background())
+	factory := testutil.New
+	if os.Getenv("LEDGER_TEST_POSTGRES_ONLY") == "1" {
+		factory = testutil.NewPostgres
+	}
+	testService, resetIntegration, closeFn, err = factory(context.Background())
 	integrationReady = err == nil
 	code := m.Run()
 	if closeFn != nil {
@@ -264,7 +268,7 @@ func TestTransactionAPI(t *testing.T) {
 				t.Fatalf("error: want %q, got %q", "budget exceeded", got)
 			}
 
-			list, err := testService.ListTransactions()
+			list, err := testService.ListTransactions(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}

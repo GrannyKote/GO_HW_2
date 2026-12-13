@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -23,8 +24,11 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 
 	tx := TransactionFromCreateRequest(req)
 
-	created, err := h.service.AddTransaction(tx)
+	created, err := h.service.AddTransaction(r.Context(), tx)
 	if err != nil {
+		if writeContextError(w, err) {
+			return
+		}
 		var validation ledger.ValidationError
 		if errors.As(err, &validation) {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -42,8 +46,11 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.ListTransactions()
+	items, err := h.service.ListTransactions(r.Context())
 	if err != nil {
+		if writeContextError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
@@ -63,7 +70,10 @@ func (h *Handler) SetBudget(w http.ResponseWriter, r *http.Request) {
 
 	b := BudgetFromCreateRequest(req)
 
-	if err := h.service.SetBudget(b); err != nil {
+	if err := h.service.SetBudget(r.Context(), b); err != nil {
+		if writeContextError(w, err) {
+			return
+		}
 		var validation ledger.ValidationError
 		if errors.As(err, &validation) {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -77,8 +87,11 @@ func (h *Handler) SetBudget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListBudgets(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.ListBudgets()
+	items, err := h.service.ListBudgets(r.Context())
 	if err != nil {
+		if writeContextError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
@@ -95,6 +108,9 @@ func (h *Handler) ReportSummary(w http.ResponseWriter, r *http.Request) {
 
 	summary, err := h.service.GetReportSummary(r.Context(), from, to)
 	if err != nil {
+		if writeContextError(w, err) {
+			return
+		}
 		var validation ledger.ValidationError
 		if errors.As(err, &validation) {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -104,4 +120,12 @@ func (h *Handler) ReportSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)
+}
+
+func writeContextError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		writeError(w, http.StatusGatewayTimeout, "request canceled or timed out")
+		return true
+	}
+	return false
 }

@@ -19,9 +19,10 @@ func Init(ctx context.Context) (*redis.Client, error) {
 	}
 
 	c := redis.NewClient(&redis.Options{
-		Addr:     addr,
-		Password: os.Getenv("REDIS_PASSWORD"),
-		DB:       dbNum,
+		Addr:                  addr,
+		ContextTimeoutEnabled: true,
+		Password:              os.Getenv("REDIS_PASSWORD"),
+		DB:                    dbNum,
 	})
 	if err := c.Ping(ctx).Err(); err != nil {
 		_ = c.Close()
@@ -38,6 +39,5 @@ func envOr(key, fallback string) string {
 }
 
 const (
-	ReportSummaryTTL = 30 * time.Second
-	BudgetsListTTL   = 20 * time.Second
+	BudgetsListTTL = 20 * time.Second
 )

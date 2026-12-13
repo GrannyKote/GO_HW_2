@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	ledger "ledger/service"
 	"net/http"
@@ -14,10 +15,10 @@ type failingService struct {
 	err error
 }
 
-func (s failingService) AddTransaction(ledger.Transaction) (ledger.Transaction, error) {
+func (s failingService) AddTransaction(context.Context, ledger.Transaction) (ledger.Transaction, error) {
 	return ledger.Transaction{}, s.err
 }
-func (s failingService) SetBudget(ledger.Budget) error { return s.err }
+func (s failingService) SetBudget(context.Context, ledger.Budget) error { return s.err }
 func TestServiceErrorHTTPMapping(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, body string

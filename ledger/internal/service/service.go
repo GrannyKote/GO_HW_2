@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"ledger/internal/domain"
+	"log"
 	"sync"
 	"time"
 )
@@ -19,45 +20,53 @@ var ErrBudgetExceeded = domain.ErrBudgetExceeded
 
 type ValidationError = domain.ValidationError
 type Service interface {
-	SetBudget(Budget) error
-	ListBudgets() ([]Budget, error)
-	AddTransaction(Transaction) (Transaction, error)
-	ListTransactions() ([]Transaction, error)
+	SetBudget(context.Context, Budget) error
+	ListBudgets(context.Context) ([]Budget, error)
+	AddTransaction(context.Context, Transaction) (Transaction, error)
+	ListTransactions(context.Context) ([]Transaction, error)
 	GetReportSummary(context.Context, string, string) (ReportSummary, error)
-	LoadBudgets(io.Reader) error
+	LoadBudgets(context.Context, io.Reader) error
 }
 type application struct {
 	budgets  domain.BudgetRepository
 	expenses domain.ExpenseRepository
 	reports  domain.ReportRepository
-	mu       sync.Mutex
+	gate     chan struct{}
 }
 
 func New(b domain.BudgetRepository, e domain.ExpenseRepository, r domain.ReportRepository) Service {
-	return &application{budgets: b, expenses: e, reports: r}
+	return &application{budgets: b, expenses: e, reports: r, gate: make(chan struct{}, 1)}
 }
-func (s *application) SetBudget(b Budget) error {
+func (s *application) SetBudget(ctx context.Context, b Budget) error {
 	if err := b.Validate(); err != nil {
 		return ValidationError{Err: err}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.budgets.SetBudget(b)
+	if err := s.acquire(ctx); err != nil {
+		return err
+	}
+	defer s.release()
+	return s.budgets.SetBudget(ctx, b)
 }
-func (s *application) ListBudgets() ([]Budget, error)           { return s.budgets.ListBudgets() }
-func (s *application) ListTransactions() ([]Transaction, error) { return s.expenses.ListTransactions() }
-func (s *application) AddTransaction(tx Transaction) (Transaction, error) {
+func (s *application) ListBudgets(ctx context.Context) ([]Budget, error) {
+	return s.budgets.ListBudgets(ctx)
+}
+func (s *application) ListTransactions(ctx context.Context) ([]Transaction, error) {
+	return s.expenses.ListTransactions(ctx)
+}
+func (s *application) AddTransaction(ctx context.Context, tx Transaction) (Transaction, error) {
 	if err := tx.Validate(); err != nil {
 		return Transaction{}, ValidationError{Err: err}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	b, err := s.budgets.GetBudget(tx.Category)
+	if err := s.acquire(ctx); err != nil {
+		return Transaction{}, err
+	}
+	defer s.release()
+	b, err := s.budgets.GetBudget(ctx, tx.Category)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return Transaction{}, err
 	}
 	if err == nil {
-		spent, err := s.expenses.SumByCategory(tx.Category)
+		spent, err := s.expenses.SumByCategory(ctx, tx.Category)
 		if err != nil {
 			return Transaction{}, err
 		}
@@ -65,17 +74,107 @@ func (s *application) AddTransaction(tx Transaction) (Transaction, error) {
 			return Transaction{}, ErrBudgetExceeded
 		}
 	}
-	return s.expenses.AddTransaction(tx)
+	return s.expenses.AddTransaction(ctx, tx)
 }
+
+// acquire keeps budget checks serial while allowing a waiting request to cancel.
+func (s *application) acquire(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case s.gate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (s *application) release() { <-s.gate }
+
+// GetReportSummary runs independent category queries concurrently. Each worker
+// owns one result slot; aggregation starts only after Wait, so no map is shared.
 func (s *application) GetReportSummary(ctx context.Context, from, to string) (ReportSummary, error) {
 	if err := ValidateReportRange(from, to); err != nil {
 		return ReportSummary{}, ValidationError{Err: err}
 	}
-	return s.reports.GetReportSummary(ctx, from, to)
+	start, _ := time.Parse("2006-01-02", from)
+	end, _ := time.Parse("2006-01-02", to)
+	if err := ctx.Err(); err != nil {
+		return ReportSummary{}, err
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	heartbeatDone := make(chan struct{})
+	go reportHeartbeat(workCtx, heartbeatDone)
+	defer func() {
+		cancel()
+		<-heartbeatDone
+		if err := ctx.Err(); err != nil {
+			log.Printf("report: calculation canceled: %v", err)
+		}
+	}()
+	categories, err := s.reports.ListCategories(workCtx, start, end)
+	if err != nil {
+		return ReportSummary{}, err
+	}
+	type result struct {
+		total float64
+		err   error
+	}
+	results := make([]result, len(categories))
+	var workers sync.WaitGroup
+	for i, category := range categories {
+		workers.Add(1)
+		go func(i int, category string) {
+			defer workers.Done()
+			if err := workCtx.Err(); err != nil {
+				results[i].err = err
+				return
+			}
+			results[i].total, results[i].err = s.reports.SumForPeriod(workCtx, category, start, end)
+			if results[i].err != nil {
+				cancel()
+			}
+		}(i, category)
+	}
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return ReportSummary{}, err
+	}
+	// Prefer the original storage error to sibling cancellation errors.
+	for _, r := range results {
+		if r.err != nil && !errors.Is(r.err, context.Canceled) {
+			return ReportSummary{}, r.err
+		}
+	}
+	for _, r := range results {
+		if r.err != nil {
+			return ReportSummary{}, r.err
+		}
+	}
+	summary := ReportSummary{From: from, To: to, Categories: make([]domain.ReportCategoryRow, 0, len(categories))}
+	for i, category := range categories {
+		summary.Categories = append(summary.Categories, domain.ReportCategoryRow{Category: category, Total: results[i].total})
+		summary.GrandTotal += results[i].total
+	}
+	return summary, nil
+}
+func reportHeartbeat(ctx context.Context, done chan<- struct{}) {
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer close(done)
+	defer ticker.Stop()
+	defer log.Print("report: heartbeat stopped")
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			log.Print("report: calculating summary")
+		}
+	}
 }
 
 // LoadBudgets reads a JSON array of budgets and stores them via SetBudget.
-func (s *application) LoadBudgets(r io.Reader) error {
+func (s *application) LoadBudgets(ctx context.Context, r io.Reader) error {
 	if r == nil {
 		return errors.New("budget reader is nil")
 	}
@@ -88,7 +187,7 @@ func (s *application) LoadBudgets(r io.Reader) error {
 		return fmt.Errorf("parse budgets JSON: %w", err)
 	}
 	for _, b := range items {
-		if err := s.SetBudget(b); err != nil {
+		if err := s.SetBudget(ctx, b); err != nil {
 			return fmt.Errorf("budget %q: %w", b.Category, err)
 		}
 	}
@@ -105,6 +204,11 @@ func ValidateReportRange(from, to string) error {
 	}
 	if _, err := time.Parse("2006-01-02", to); err != nil {
 		return fmt.Errorf("invalid to date: use YYYY-MM-DD")
+	}
+	start, _ := time.Parse("2006-01-02", from)
+	end, _ := time.Parse("2006-01-02", to)
+	if start.After(end) {
+		return fmt.Errorf("from must not be after to")
 	}
 	return nil
 }

@@ -8,6 +8,7 @@ import (
 
 	ledger "ledger/service"
 	"ledger/testutil"
+	"os"
 )
 
 func TestTransactionValidate(t *testing.T) {
@@ -109,11 +110,11 @@ func TestAddTransactionBudgetLimits(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = reset() })
 
-	if err := svc.SetBudget(ledger.Budget{Category: "еда", Limit: 5000}); err != nil {
+	if err := svc.SetBudget(context.Background(), ledger.Budget{Category: "еда", Limit: 5000}); err != nil {
 		t.Fatalf("SetBudget: %v", err)
 	}
 
-	before, err := svc.ListTransactions()
+	before, err := svc.ListTransactions(context.Background())
 	if err != nil {
 		t.Fatalf("ListTransactions: %v", err)
 	}
@@ -121,14 +122,14 @@ func TestAddTransactionBudgetLimits(t *testing.T) {
 	txOK := ledger.Transaction{
 		Amount: 3000, Category: "еда", Description: "groceries", Date: "2025-09-10",
 	}
-	if _, err := svc.AddTransaction(txOK); err != nil {
+	if _, err := svc.AddTransaction(context.Background(), txOK); err != nil {
 		t.Fatalf("AddTransaction within limit: %v", err)
 	}
 
 	txOver := ledger.Transaction{
 		Amount: 2500, Category: "еда", Description: "would exceed", Date: "2025-09-11",
 	}
-	_, err = svc.AddTransaction(txOver)
+	_, err = svc.AddTransaction(context.Background(), txOver)
 	if err == nil {
 		t.Fatal("expected budget exceeded error, got nil")
 	}
@@ -136,7 +137,7 @@ func TestAddTransactionBudgetLimits(t *testing.T) {
 		t.Fatalf("expected budget exceeded, got %q", err.Error())
 	}
 
-	after, err := svc.ListTransactions()
+	after, err := svc.ListTransactions(context.Background())
 	if err != nil {
 		t.Fatalf("ListTransactions: %v", err)
 	}
@@ -151,7 +152,11 @@ func requireDB(t *testing.T) {
 		t.Skip("skipping DB test in short mode")
 	}
 	var err error
-	svc, reset, closeFn, err = testutil.New(context.Background())
+	factory := testutil.New
+	if os.Getenv("LEDGER_TEST_POSTGRES_ONLY") == "1" {
+		factory = testutil.NewPostgres
+	}
+	svc, reset, closeFn, err = factory(context.Background())
 	if err != nil {
 		t.Skipf("database/redis not available: %v", err)
 	}

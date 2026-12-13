@@ -1,6 +1,6 @@
 # Gateway
 
-HTTP-API на `:8080`. Эндпоинты из ДЗ 5 не менялись; добавлен отчёт `GET /api/reports/summary`. Gateway вызывает пакет `ledger/service` (интерфейс сервиса) и `ledger/app` (фабрика), который читает и пишет в **PostgreSQL** и кеширует отчёты в **Redis** — отдельный процесс Ledger для API не обязателен, но его можно запускать для проверки доменной логики.
+HTTP-API на `:8080`. Gateway получает интерфейс `ledger/service.Service` через фабрику `ledger/app.New(ctx)`. HTTP-запросы передают контекст в сервис и хранилище; отдельный процесс Ledger для работы API не требуется.
 
 ## Запуск
 
@@ -27,7 +27,7 @@ curl.exe http://localhost:8080/api/budgets
 
 Превышение бюджета — `409` и `{"error":"budget exceeded"}`.
 
-Отчёт (второй запрос подряд быстрее за счёт Redis):
+Параллельный отчёт из PostgreSQL (без кеша):
 
 ```powershell
 curl.exe "http://localhost:8080/api/reports/summary?from=2025-01-01&to=2025-12-31"
@@ -35,3 +35,9 @@ curl.exe "http://localhost:8080/api/reports/summary?from=2025-01-01&to=2025-12-3
 ```
 
 Перезапустите Gateway и снова выполните `GET /api/transactions` — данные должны остаться в PostgreSQL.
+
+## Таймауты запросов
+
+Все API-ручки имеют таймаут 2 секунды. Настройка перед запуском: `$env:REQUEST_TIMEOUT = "50ms"` (для обычной работы — `"2s"`). При отмене или превышении таймаута ответ: HTTP 504 и `{"error":"request canceled or timed out"}`. Некорректные даты отчёта, включая `from > to`, дают HTTP 400.
+
+Пример ответа отчёта, описание heartbeat и воспроизводимые проверки: [корневой README](../README.md#сводный-отчёт).

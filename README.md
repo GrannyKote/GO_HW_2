@@ -1,6 +1,6 @@
 # GO_HW_2
 
-**Gateway** — HTTP-API для клиентов. **Ledger** — доменная логика, PostgreSQL и Redis. Gateway импортирует пакет `ledger/service` (интерфейс сервиса) и `ledger/app` (фабрика): те же эндпоинты, что в ДЗ 5, но данные хранятся в БД и переживают перезапуск; сводные отчёты кешируются в Redis.
+**Gateway** — HTTP-API для клиентов. **Ledger** — доменная логика, PostgreSQL и Redis. Gateway импортирует пакет `ledger/service` (интерфейс сервиса) и `ledger/app` (фабрика): те же эндпоинты, что в ДЗ 5, но данные хранятся в БД и переживают перезапуск; бюджеты кешируются в Redis, а отчёты рассчитываются параллельно с поддержкой отмены.
 
 Подробнее: [gateway/README.md](gateway/README.md), [ledger/README.md](ledger/README.md).
 
@@ -55,7 +55,7 @@ goose -dir ./ledger/migrations postgres $env:DATABASE_URL down
 | `GET` | `/api/transactions` | Список из БД |
 | `POST` | `/api/budgets` | UPSERT бюджета → таблица `budgets` |
 | `GET` | `/api/budgets` | Список (кеш Redis ~20 с) |
-| `GET` | `/api/reports/summary?from=&to=` | Отчёт по категориям (кеш Redis 30 с) |
+| `GET` | `/api/reports/summary?from=&to=` | Параллельный отчёт по категориям за период |
 
 Примеры:
 
@@ -66,14 +66,14 @@ curl.exe http://localhost:8080/api/transactions
 curl.exe "http://localhost:8080/api/reports/summary?from=2025-01-01&to=2025-12-31"
 ```
 
-Второй подряд `GET /api/reports/summary` с теми же датами обслуживается из Redis (cache hit). После перезапуска Gateway данные остаются в PostgreSQL.
+Отчёт каждый раз рассчитывается из PostgreSQL без кеша. После перезапуска Gateway данные остаются в PostgreSQL.
 
 ## Тесты
 
 Нужны PostgreSQL и Redis (те же `DATABASE_URL` / `REDIS_ADDR`). Интеграционные тесты пропускаются, если БД недоступна.
 
 ```powershell
-go test ./ledger/... ./gateway/... -cover -coverprofile=cover.out
+go test -p 1 ./ledger/... ./gateway/... -cover -coverprofile=cover.out
 go tool cover -func=cover.out
 go tool cover -html=cover.out -o cover.html
 ```
@@ -119,8 +119,73 @@ h := api.NewHandler(svc)
 Из корня репозитория:
 
 ```powershell
-go test ./ledger/... ./gateway/...
+go test -p 1 ./ledger/... ./gateway/...
 go vet ./ledger/... ./gateway/...
 ```
 
 Для полной проверки поднимите PostgreSQL и Redis, примените миграции и повторите тесты и cURL-сценарии выше. Для проверки границы лимита установите бюджет 500, добавьте расход 400, затем расход 200: второй запрос должен вернуть `409` и `{"error":"budget exceeded"}`, а список расходов должен содержать только первую запись.
+
+## Сводный отчёт
+
+```powershell
+curl.exe "http://localhost:8080/api/reports/summary?from=2026-01-01&to=2026-01-31"
+```
+
+Пример ответа HTTP 200:
+
+```json
+{
+  "from": "2026-01-01",
+  "to": "2026-01-31",
+  "categories": [
+    {"category": "food", "total": 12.5},
+    {"category": "transport", "total": 20}
+  ],
+  "grand_total": 32.5
+}
+```
+
+Обе границы включены. В результат попадают категории с расходами за указанный период, в порядке названия; пустой отчёт содержит `categories: []` и `grand_total: 0`. Отсутствующие параметры, невозможная дата и `from > to` дают HTTP 400 с `{"error":"описание ошибки"}`.
+
+Сервис получает категории через `DISTINCT`, затем запускает по горутине для каждой категории. Запросы сумм используют один контекст расчёта; ошибка одного запроса отменяет остальные. У каждой горутины свой элемент среза результатов, объединение происходит после `sync.WaitGroup.Wait()`. Пул PostgreSQL ограничивает число одновременно выполняющихся SQL-запросов.
+
+Heartbeat раз в 400 мс пишет `report: calculating summary`. При завершении или отмене тикер останавливается, горутина завершается, в лог пишется `report: heartbeat stopped`. Отмена дополнительно фиксируется как `report: calculation canceled: context deadline exceeded` или `context canceled`. Сервис дожидается всех рабочих горутин и heartbeat перед возвратом.
+
+## Таймауты запросов
+
+Все API-ручки обёрнуты middleware с `context.WithTimeout` и `r.WithContext(ctx)`. По умолчанию таймаут **2 секунды**. До запуска Gateway его можно изменить:
+
+```powershell
+$env:REQUEST_TIMEOUT = "50ms"
+cd gateway
+go run .
+```
+
+Допустимы положительные значения формата Go duration (`2s`, `50ms`). При неверной настройке Gateway завершится с описанием ошибки. Чтобы вернуть значение по умолчанию, удалите переменную или установите `2s`, затем перезапустите Gateway.
+
+При превышении таймаута или отмене контекста API использует один вариант: **HTTP 504 Gateway Timeout**:
+
+```json
+{"error":"request canceled or timed out"}
+```
+
+При физическом отключении клиента ответ может уже не дойти до него, но контекст всё равно отменяет работу. Методы сервиса и репозиториев принимают контекст; SQL использует `QueryContext`, `QueryRowContext`, `ExecContext`, Redis — тот же контекст с `ContextTimeoutEnabled`. Ожидание очереди проверки бюджета также прерывается по `ctx.Done()`.
+
+Middleware буферизует JSON-ответ: частичный успешный ответ не смешивается с ошибкой таймаута, поздние записи отбрасываются. Он предназначен для JSON API, а не для потоковой передачи. Обработчики должны соблюдать контекст: Go не позволяет принудительно завершить горутину, игнорирующую отмену.
+
+На маленьком объёме данных даже при 50 мс отчёт может успешно завершиться. Тест `TestReportCURL` проверяет обычный cURL-запрос к HTTP-серверу с настоящим PostgreSQL, а затем проверяет 504 при 50 мс с контролируемой задержкой зависимости. `TestPostgresReportAndCancellation` блокирует таблицу в тестовой БД, проверяет отмену настоящего SQL-запроса по дедлайну и успешность следующего запроса. Unit-тесты отдельно проверяют параллельность, завершение всех работников и heartbeat.
+
+### Интеграционные проверки без Redis
+
+Для проверки PostgreSQL и HTTP без кеша используйте отдельную тестовую БД с применёнными миграциями:
+
+```powershell
+$env:DATABASE_URL = "postgres://postgres:postgres@localhost:5432/cashapp_test?sslmode=disable"
+goose -dir ./ledger/migrations postgres $env:DATABASE_URL up
+$env:LEDGER_TEST_POSTGRES_ONLY = "1"
+go test -p 1 ./ledger/... ./gateway/...
+go test -v ./gateway/internal/api -run TestReportCURL
+Remove-Item Env:LEDGER_TEST_POSTGRES_ONLY
+```
+
+Этот флаг влияет только на тестовую сборку через `ledger/testutil.NewPostgres`; обычный запуск фабрики по-прежнему подключает Redis. Тесты очищают таблицы, поэтому БД должна быть выделена только для тестирования. `-p 1` исключает одновременную очистку общей тестовой БД разными пакетами. Для проверки гонок при установленном C-компиляторе и включённом CGO: `go test -race -p 1 ./ledger/... ./gateway/...`.
