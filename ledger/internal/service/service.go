@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"ledger/internal/domain"
 	"log"
@@ -26,25 +27,30 @@ type Service interface {
 	ListTransactions(context.Context) ([]Transaction, error)
 	GetReportSummary(context.Context, string, string) (ReportSummary, error)
 	LoadBudgets(context.Context, io.Reader) error
+	BulkImport(context.Context, []Transaction, int) (ImportSummary, error)
 }
 type application struct {
 	budgets  domain.BudgetRepository
 	expenses domain.ExpenseRepository
 	reports  domain.ReportRepository
-	gate     chan struct{}
+	gates    [64]chan struct{}
 }
 
 func New(b domain.BudgetRepository, e domain.ExpenseRepository, r domain.ReportRepository) Service {
-	return &application{budgets: b, expenses: e, reports: r, gate: make(chan struct{}, 1)}
+	s := &application{budgets: b, expenses: e, reports: r}
+	for i := range s.gates {
+		s.gates[i] = make(chan struct{}, 1)
+	}
+	return s
 }
 func (s *application) SetBudget(ctx context.Context, b Budget) error {
 	if err := b.Validate(); err != nil {
 		return ValidationError{Err: err}
 	}
-	if err := s.acquire(ctx); err != nil {
+	if err := s.acquire(ctx, b.Category); err != nil {
 		return err
 	}
-	defer s.release()
+	defer s.release(b.Category)
 	return s.budgets.SetBudget(ctx, b)
 }
 func (s *application) ListBudgets(ctx context.Context) ([]Budget, error) {
@@ -57,10 +63,10 @@ func (s *application) AddTransaction(ctx context.Context, tx Transaction) (Trans
 	if err := tx.Validate(); err != nil {
 		return Transaction{}, ValidationError{Err: err}
 	}
-	if err := s.acquire(ctx); err != nil {
+	if err := s.acquire(ctx, tx.Category); err != nil {
 		return Transaction{}, err
 	}
-	defer s.release()
+	defer s.release(tx.Category)
 	b, err := s.budgets.GetBudget(ctx, tx.Category)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return Transaction{}, err
@@ -77,19 +83,25 @@ func (s *application) AddTransaction(ctx context.Context, tx Transaction) (Trans
 	return s.expenses.AddTransaction(ctx, tx)
 }
 
-// acquire keeps budget checks serial while allowing a waiting request to cancel.
-func (s *application) acquire(ctx context.Context) error {
+// categoryGate selects one of a bounded set of locks. Hash collisions only
+// serialize unrelated categories; budget checks for the same category stay atomic.
+func (s *application) categoryGate(category string) chan struct{} {
+	return s.gates[crc32.ChecksumIEEE([]byte(category))%uint32(len(s.gates))]
+}
+
+// acquire allows a waiting request to cancel instead of blocking on a mutex.
+func (s *application) acquire(ctx context.Context, category string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	select {
-	case s.gate <- struct{}{}:
+	case s.categoryGate(category) <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
-func (s *application) release() { <-s.gate }
+func (s *application) release(category string) { <-s.categoryGate(category) }
 
 // GetReportSummary runs independent category queries concurrently. Each worker
 // owns one result slot; aggregation starts only after Wait, so no map is shared.

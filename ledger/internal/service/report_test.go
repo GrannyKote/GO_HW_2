@@ -145,10 +145,10 @@ func TestReportValidationAndEmptyResult(t *testing.T) {
 func TestBudgetWaitCanBeCanceled(t *testing.T) {
 	m := &memory{}
 	s := New(m, m, nil).(*application)
-	if err := s.acquire(context.Background()); err != nil {
+	if err := s.acquire(context.Background(), "food"); err != nil {
 		t.Fatal(err)
 	}
-	defer s.release()
+	defer s.release("food")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	_, err := s.AddTransaction(ctx, Transaction{Amount: 1, Category: "food"})

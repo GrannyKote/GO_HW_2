@@ -20,6 +20,9 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 
 const DefaultRequestTimeout = 2 * time.Second
 
+// CancellationGrace lets cooperative handlers return a final partial summary.
+const CancellationGrace = 100 * time.Millisecond
+
 // RequestTimeoutFromEnv rejects invalid configuration instead of silently disabling timeouts.
 func RequestTimeoutFromEnv() (time.Duration, error) {
 	value := os.Getenv("REQUEST_TIMEOUT")
@@ -79,28 +82,37 @@ func TimeoutMiddleware(timeout time.Duration) func(http.Handler) http.Handler {
 				}()
 				next.ServeHTTP(response, r.WithContext(ctx))
 			}()
+
 			select {
 			case <-ctx.Done():
-				writeError(w, http.StatusGatewayTimeout, "request canceled or timed out")
-			case <-done:
+				grace := time.NewTimer(CancellationGrace)
+				defer grace.Stop()
 				select {
-				case value := <-panicked:
-					panic(value)
-				default:
-				}
-				if ctx.Err() != nil {
+				case <-done:
+				case <-grace.C:
 					writeError(w, http.StatusGatewayTimeout, "request canceled or timed out")
 					return
 				}
-				for key, values := range response.header {
-					w.Header()[key] = append([]string(nil), values...)
-				}
-				if response.status == 0 {
-					response.status = http.StatusOK
-				}
-				w.WriteHeader(response.status)
-				_, _ = w.Write(response.body.Bytes())
+			case <-done:
 			}
+			select {
+			case value := <-panicked:
+				panic(value)
+			default:
+			}
+			if ctx.Err() != nil && response.status != http.StatusGatewayTimeout {
+				writeError(w, http.StatusGatewayTimeout, "request canceled or timed out")
+				return
+			}
+			for key, values := range response.header {
+				w.Header()[key] = append([]string(nil), values...)
+			}
+			if response.status == 0 {
+				response.status = http.StatusOK
+			}
+			w.WriteHeader(response.status)
+			_, _ = w.Write(response.body.Bytes())
+
 		})
 	}
 }
