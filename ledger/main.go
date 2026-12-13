@@ -1,69 +1,73 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"fmt"
-	"log"
-	"os"
-
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"ledger/app"
-	ledger "ledger/service"
+	"ledger/internal/grpcserver"
+	pb "ledger/ledger/v1"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 )
 
 func main() {
-	ctx := context.Background()
-	svc, closeFn, err := app.New(ctx)
+	port := os.Getenv("GRPC_PORT")
+	if port == "" {
+		port = "50051"
+	}
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		conn, err := grpc.NewClient(net.JoinHostPort("localhost", port), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer conn.Close()
+		response, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+		if err != nil || response.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+			log.Fatalf("Ledger not serving: %v", err)
+		}
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	svc, closeFn, err := app.New(startup)
+	cancel()
 	if err != nil {
-		log.Fatalf("init ledger: %v", err)
+		log.Fatalf("init Ledger: %v", err)
 	}
 	defer closeFn()
-
-	fmt.Println("Ledger service started")
-
-	f, err := os.Open("budgets.json")
+	listener, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", port))
 	if err != nil {
-		log.Fatalf("open budgets.json: %v", err)
+		log.Fatal(err)
 	}
-	defer f.Close()
-
-	if err := svc.LoadBudgets(ctx, bufio.NewReader(f)); err != nil {
-		log.Fatalf("load budgets: %v", err)
-	}
-	fmt.Println("Budgets loaded from budgets.json")
-
-	if err := svc.SetBudget(ctx, ledger.Budget{Category: "transport", Limit: 2500}); err != nil {
-		log.Fatalf("set budget: %v", err)
-	}
-	fmt.Println("SetBudget: transport limit updated to 2500")
-
-	tryAdd := func(label string, tx ledger.Transaction) {
-		if _, err := svc.AddTransaction(ctx, tx); err != nil {
-			fmt.Printf("%s: rejected — %v\n", label, err)
-			return
+	defer listener.Close()
+	server := grpc.NewServer()
+	pb.RegisterLedgerServiceServer(server, grpcserver.New(svc))
+	healthServer := health.NewServer()
+	healthpb.RegisterHealthServer(server, healthServer)
+	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	go func() {
+		<-ctx.Done()
+		healthServer.Shutdown()
+		done := make(chan struct{})
+		go func() { server.GracefulStop(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			server.Stop()
 		}
-		fmt.Printf("%s: ok\n", label)
-	}
-
-	tryAdd("Food within budget", ledger.Transaction{
-		Amount: 1500.50, Category: "food", Description: "Groceries", Date: "2026-10-01",
-	})
-	tryAdd("Transport within budget", ledger.Transaction{
-		Amount: 320, Category: "transport", Description: "Taxi", Date: "2026-10-03",
-	})
-	tryAdd("Food over budget", ledger.Transaction{
-		Amount: 4000, Category: "food", Description: "Would exceed food limit", Date: "2026-10-06",
-	})
-	tryAdd("Uncategorized (no budget)", ledger.Transaction{
-		Amount: 500, Category: "gifts", Description: "No budget set", Date: "2026-10-07",
-	})
-
-	fmt.Println("Transactions:")
-	txs, err := svc.ListTransactions(ctx)
-	if err != nil {
-		log.Fatalf("list transactions: %v", err)
-	}
-	for _, tx := range txs {
-		fmt.Println(tx)
+	}()
+	log.Printf("Ledger gRPC listening on %s", listener.Addr())
+	if err := server.Serve(listener); err != nil {
+		log.Fatalf("serve Ledger: %v", err)
 	}
 }

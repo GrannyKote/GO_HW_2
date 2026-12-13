@@ -2,14 +2,10 @@
 FROM golang:1.27-alpine AS builder
 ENV CGO_ENABLED=0 GOWORK=off GOTOOLCHAIN=local
 
-# The named ledger context preserves the local replace ledger => ../ledger.
-WORKDIR /src/ledger
-COPY --from=ledger go.mod go.sum ./
 WORKDIR /src/gateway
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY --from=ledger . /src/ledger/
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/gateway .
 

@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	ledger "ledger/service"
+	ledger "gateway/internal/ledgerclient"
 	"net/http/httptest"
 	"os/exec"
 	"testing"

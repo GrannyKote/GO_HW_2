@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	ledger "gateway/internal/ledgerclient"
 	"io"
-	ledger "ledger/service"
 	"net/http"
 	"strconv"
 )
@@ -41,6 +41,10 @@ func (h *Handler) BulkTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	summary, err := h.service.BulkImport(r.Context(), items, workers)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if summary.Errors == nil {
+			writeError(w, http.StatusGatewayTimeout, "request canceled or timed out")
+			return
+		}
 		writeJSON(w, http.StatusGatewayTimeout, struct {
 			Error string `json:"error"`
 			ledger.ImportSummary

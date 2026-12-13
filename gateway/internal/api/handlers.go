@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 
-	ledger "ledger/service"
+	ledger "gateway/internal/ledgerclient"
 )
 
 type Handler struct{ service ledger.Service }

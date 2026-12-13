@@ -4,3 +4,8 @@ cover.out
 cover.html
 cover_*.out
 *.exe
+
+.env
+.env.*
+!.env.example
+bin/

@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"errors"
-	ledger "ledger/service"
+	ledger "gateway/internal/ledgerclient"
 	"net/http"
 	"net/http/httptest"
 	"strings"

@@ -11,8 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	ledger "ledger/service"
-	"ledger/testutil"
+	ledger "gateway/internal/ledgerclient"
 )
 
 const jsonContentTypeHeader = "application/json; charset=utf-8"
@@ -22,18 +21,13 @@ var integrationReady bool
 var testService ledger.Service
 
 func TestMain(m *testing.M) {
-	var closeFn func()
-	var err error
-	factory := testutil.New
-	if os.Getenv("LEDGER_TEST_POSTGRES_ONLY") == "1" {
-		factory = testutil.NewPostgres
+	closeFn, err := startGRPCFixture()
+	if err != nil {
+		panic(err)
 	}
-	testService, resetIntegration, closeFn, err = factory(context.Background())
-	integrationReady = err == nil
+	integrationReady = true
 	code := m.Run()
-	if closeFn != nil {
-		closeFn()
-	}
+	closeFn()
 	os.Exit(code)
 }
 

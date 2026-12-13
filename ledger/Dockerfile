@@ -11,6 +11,6 @@ FROM alpine:3.24 AS runner
 RUN apk add --no-cache ca-certificates && addgroup -S app && adduser -S -G app app
 WORKDIR /app
 COPY --from=builder /out/ledger /app/ledger
-COPY budgets.json /app/budgets.json
 USER app:app
+EXPOSE 50051
 CMD ["/app/ledger"]
