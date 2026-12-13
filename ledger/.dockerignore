@@ -1,0 +1,9 @@
+.git
+.gocache
+.gotmp
+.env
+.env.*
+*.exe
+*.out
+cover.html
+**/*_test.go

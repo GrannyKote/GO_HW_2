@@ -11,6 +11,10 @@ func NewRouter(h *Handler) http.Handler { return NewRouterWithTimeout(h, Default
 
 func NewRouterWithTimeout(h *Handler, timeout time.Duration) http.Handler {
 	r := chi.NewRouter()
+	r.Get("/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("pong"))
+	})
 	r.Route("/api", func(r chi.Router) {
 		r.Post("/transactions", h.CreateTransaction)
 		r.Post("/transactions/bulk", h.BulkTransactions)
