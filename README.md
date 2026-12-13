@@ -10,28 +10,96 @@
 - PostgreSQL, Redis
 - [Goose](https://github.com/pressly/goose) для миграций
 
-## Быстрый старт
+## Запуск в Docker Compose
+
+Нужны работающий Docker Engine в режиме Linux containers, Docker BuildKit и Docker Compose v2 с поддержкой `additional_contexts`. Команды выполняются из корня репозитория. В Compose запускаются только `db`, `redis`, `gateway`. Ledger остаётся библиотекой внутри Gateway; отдельный образ Ledger собирается для будущих заданий.
+
+1. Запустите PostgreSQL и дождитесь healthy:
 
 ```powershell
-docker compose up -d
+docker compose up -d --wait db
+docker compose ps db
+```
+
+Compose использует PostgreSQL 18, пользователя/пароль `postgres`/`postgres` и БД **cashapp**. Порт хоста по умолчанию 5432. Если его уже занимает локальный PostgreSQL, перед запуском задайте `$env:DB_PORT = "5433"`; при миграции используйте тот же порт. В сети Compose адрес БД всегда `db:5432`.
+
+2. Примените миграции вручную с хоста:
+
+```powershell
 go install github.com/pressly/goose/v3/cmd/goose@latest
-
-$env:DATABASE_URL = "postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable"
-$env:REDIS_ADDR = "localhost:6379"
-
-cd ledger
-goose -dir ./migrations postgres $env:DATABASE_URL up
-go run .
+$dbPort = if ($env:DB_PORT) { $env:DB_PORT } else { "5432" }
+$env:DATABASE_URL = "postgres://postgres:postgres@localhost:${dbPort}/cashapp?sslmode=disable"
+goose -dir ./ledger/migrations postgres $env:DATABASE_URL up
 ```
 
-В другом терминале:
+Если Goose установлен не в PATH, используйте полный путь к бинарю из `go env GOPATH` / `bin`. Миграции не запускаются ни фабрикой Ledger, ни контейнером, ни отдельным Compose-сервисом.
+
+3. Соберите и запустите Gateway:
 
 ```powershell
-$env:DATABASE_URL = "postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable"
-$env:REDIS_ADDR = "localhost:6379"
-cd gateway
-go run .
+docker compose build gateway
+docker compose up -d --wait gateway
+docker compose ps
 ```
+
+`depends_on` ожидает healthy у `db` и `redis`. Внутри Gateway задан `DATABASE_URL=postgres://postgres:postgres@db:5432/cashapp?sslmode=disable` и `REDIS_ADDR=redis:6379`. Redis сохраняет существующее кеширование бюджетов; без него текущая фабрика не запускается. Host-порт Redis настраивается `REDIS_PORT`, по умолчанию 6379. Таймаут API настраивается `REQUEST_TIMEOUT`, по умолчанию 2s.
+
+4. Проверьте с хоста и внутри контейнера:
+
+```powershell
+curl.exe --fail http://localhost:8080/ping
+docker compose exec gateway wget -qO- http://localhost:8080/ping
+```
+
+Оба запроса возвращают ровно `pong`. Healthcheck Gateway использует тот же `wget`; `docker compose ps` показывает healthy. `/ping` проверяет HTTP-процесс и не обращается к Ledger или БД. Проверки PostgreSQL и Redis имеют собственные healthcheck.
+
+5. Проверьте данные API на чистой БД:
+
+```powershell
+'{"category":"food","limit":5000}' | curl.exe --fail -H "Content-Type: application/json" --data-binary '@-' http://localhost:8080/api/budgets
+curl.exe --fail http://localhost:8080/api/budgets
+'{"amount":450,"category":"food","description":"lunch","date":"2026-01-10"}' | curl.exe --fail -H "Content-Type: application/json" --data-binary '@-' http://localhost:8080/api/transactions
+curl.exe --fail http://localhost:8080/api/transactions
+curl.exe --fail "http://localhost:8080/api/reports/summary?from=2026-01-01&to=2026-01-31"
+'[{"amount":10,"category":"food","date":"2026-01-11"},{"amount":0,"category":"food","date":"2026-01-11"}]' | curl.exe --fail -H "Content-Type: application/json" --data-binary '@-' "http://localhost:8080/api/transactions/bulk?workers=4"
+```
+
+Бюджет и одиночная транзакция возвращают HTTP 201; списки и отчёт — 200, отчёт содержит сумму 450. Пакетный импорт возвращает 200, `accepted: 1`, `rejected: 1`, ошибка имеет индекс 1. После импорта сумма отчёта станет 460. При повторном запуске сценария уже сохранённые расходы учитываются заново.
+
+Остановка с сохранением данных: `docker compose down`. Данные PostgreSQL хранятся в именованном томе `pgdata18`. Для PostgreSQL 18 монтируется `/var/lib/postgresql`, согласно [инструкции официального образа](https://hub.docker.com/_/postgres). Старый том `pgdata` от PostgreSQL 16 не удаляется и не переиспользуется: для переноса старых данных нужен отдельный dump/restore.
+
+### Сборка Dockerfile вручную
+
+Оба Dockerfile имеют два этапа: официальный `golang:1.27-alpine` скачивает модули и собирает статический бинарь с `CGO_ENABLED=0` и `-ldflags="-s -w"`; лёгкий `alpine:3.24` содержит бинарь, CA-сертификаты и запускает приложение от непривилегированного пользователя. Версия Go соответствует требованию `go 1.27.1` модулей; пример Go 1.24 для этих зависимостей недостаточен.
+
+```powershell
+docker build --build-context ledger=./ledger -t cashapp-gateway:local ./gateway
+docker build -t cashapp-ledger:local ./ledger
+```
+
+Контекст Gateway остаётся `./gateway`. Дополнительный локальный контекст `ledger=./ledger` нужен для `replace ledger => ../ledger`, сохраняющего библиотечное подключение. Compose передаёт его через [additional_contexts](https://docs.docker.com/reference/compose-file/build/#additional_contexts). Без этого параметра отдельная сборка Gateway не увидит исходники Ledger. `.dockerignore` исключает тесты, локальные env-файлы и бинарные артефакты из обоих контекстов.
+
+Для проверки `docker run` после запуска и миграций БД из Compose сначала остановите Compose Gateway, чтобы освободить 8080:
+
+```powershell
+docker compose stop gateway
+$dbId = docker compose ps -q db
+$network = docker inspect --format '{{range $name, $value := .NetworkSettings.Networks}}{{$name}}{{end}}' $dbId
+docker run -d --name cashapp-gateway-manual --network $network -p 8080:8080 -e "DATABASE_URL=postgres://postgres:postgres@db:5432/cashapp?sslmode=disable" -e "REDIS_ADDR=redis:6379" cashapp-gateway:local
+curl.exe --fail http://localhost:8080/ping
+docker exec cashapp-gateway-manual wget -qO- http://localhost:8080/ping
+docker stop cashapp-gateway-manual
+docker rm cashapp-gateway-manual
+docker compose up -d --wait gateway
+```
+
+Перед `docker run` Redis также должен быть запущен: `docker compose up -d --wait redis`. Образ Ledger содержит `budgets.json` и запускает существующую консольную демонстрацию; его нет в Compose и он не слушает HTTP-порт.
+
+Если Docker сообщает `read-only file system` для метаданных BuildKit/containerd, это ошибка хранилища Engine: сборку и запуск нужно повторить после восстановления рабочего Docker. `docker compose config --quiet` проверяет конфигурацию без запуска контейнеров.
+
+### Запуск без контейнеров
+
+После старта БД/Redis и применения миграций можно запустить `go run .` из `gateway` с `DATABASE_URL` на localhost и `REDIS_ADDR=localhost:6379`. Демонстрация Ledger отдельно запускается из `ledger` командой `go run .`.
 
 ### Миграции
 
@@ -51,6 +119,7 @@ goose -dir ./ledger/migrations postgres $env:DATABASE_URL down
 
 | Метод | Путь | Описание |
 |-------|------|----------|
+| `GET` | `/ping` | Проверка HTTP-процесса → `pong` |
 | `POST` | `/api/transactions` | Создать транзакцию → таблица `expenses` |
 | `POST` | `/api/transactions/bulk?workers=4` | Импорт массива через пул воркеров |
 | `GET` | `/api/transactions` | Список из БД |

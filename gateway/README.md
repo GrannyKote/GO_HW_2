@@ -45,3 +45,9 @@ curl.exe "http://localhost:8080/api/reports/summary?from=2025-01-01&to=2025-12-3
 ## Пакетный импорт
 
 `POST /api/transactions/bulk?workers=4` принимает массив DTO транзакций. Ответ HTTP 200 содержит `accepted`, `rejected`, `errors` с индексами от нуля и `unprocessed`. Допустимо 1–64 воркера, по умолчанию 4. Конвейер Ledger использует jobs/results, WaitGroup, атомарные счётчики и отдельный коллектор. При отмене — HTTP 504 с частичной сводкой; middleware ждёт её до 100 мс после отмены. Примеры запроса, ответа и проверок: [корневой README](../README.md#пакетный-импорт-транзакций).
+
+## Docker Compose
+
+Из корня репозитория: `docker compose up -d --wait db`, затем миграции Goose, `docker compose build gateway` и `docker compose up -d --wait gateway`. Redis запускается как зависимость. Внутренние адреса: `db:5432`, `redis:6379`. `curl.exe http://localhost:8080/ping` возвращает `pong`; healthcheck внутри контейнера использует `wget`.
+
+Ручная сборка: `docker build --build-context ledger=./ledger -t cashapp-gateway:local ./gateway`. Дополнительный контекст нужен локальному модулю Ledger. Полные команды миграций, `docker run`, проверки всех эндпоинтов и сохранения данных: [корневой README](../README.md#запуск-в-docker-compose).

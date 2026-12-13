@@ -7,7 +7,7 @@
 1. Поднимите PostgreSQL (локально или через Docker из корня репозитория):
 
 ```powershell
-docker compose up -d postgres redis
+docker compose up -d --wait db redis
 ```
 
 2. Создайте БД `cashapp` (в `docker-compose.yml` она создаётся автоматически).
@@ -70,3 +70,7 @@ go run .
 ## Пакетный импорт
 
 `POST /api/transactions/bulk?workers=4` принимает массив DTO транзакций. Ответ HTTP 200 содержит `accepted`, `rejected`, `errors` с индексами от нуля и `unprocessed`. Допустимо 1–64 воркера, по умолчанию 4. Конвейер Ledger использует jobs/results, WaitGroup, атомарные счётчики и отдельный коллектор. При отмене — HTTP 504 с частичной сводкой; middleware ждёт её до 100 мс после отмены. Примеры запроса, ответа и проверок: [корневой README](../README.md#пакетный-импорт-транзакций).
+
+## Docker-образ
+
+Из корня: `docker build -t cashapp-ledger:local ./ledger`. Multi-stage Dockerfile собирает статический бинарь, переносит его и `budgets.json` в Alpine и запускает демонстрацию от непривилегированного пользователя. Ledger не включён в Compose, Gateway использует его как библиотеку. Порядок ручных миграций и запуска: [корневой README](../README.md#запуск-в-docker-compose).
