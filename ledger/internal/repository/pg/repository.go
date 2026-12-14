@@ -8,6 +8,7 @@ import (
 	"finance/shared/security"
 	"fmt"
 	"github.com/redis/go-redis/v9"
+	"ledger/internal/cache"
 	"ledger/internal/domain"
 	"log"
 	"os"
@@ -23,7 +24,7 @@ type Repository struct {
 }
 
 func New(db *sql.DB, c *redis.Client) *Repository {
-	ttl := time.Minute
+	ttl := 30 * time.Second
 	if value := os.Getenv("REPORT_CACHE_TTL"); value != "" {
 		if parsed, err := time.ParseDuration(value); err == nil && parsed > 0 {
 			ttl = parsed
@@ -123,6 +124,27 @@ func (r *Repository) ListTransactions(ctx context.Context) ([]Transaction, error
 	return out, rows.Err()
 }
 func (r *Repository) ListBudgets(ctx context.Context) ([]Budget, error) {
+
+	user := security.UserID(ctx)
+	key := ""
+	if r.cache != nil {
+		version, err := r.dataVersion(ctx)
+		if err != nil {
+			return nil, err
+		}
+		key = fmt.Sprintf("budgets:all:%d:%d", user, version)
+		raw, err := r.cache.Get(ctx, key).Bytes()
+		if err == nil {
+			var budgets []Budget
+			if json.Unmarshal(raw, &budgets) == nil && budgets != nil {
+				log.Printf("budgets cache hit user=%d key=%s", user, key)
+				return budgets, nil
+			}
+		} else if !errors.Is(err, redis.Nil) {
+			log.Printf("budgets cache unavailable: %v", err)
+		}
+		log.Printf("budgets cache miss user=%d key=%s", user, key)
+	}
 	rows, err := r.db.QueryContext(ctx, `SELECT category,limit_amount FROM budgets WHERE user_id=$1 ORDER BY category`, security.UserID(ctx))
 	if err != nil {
 		return nil, err
@@ -136,7 +158,20 @@ func (r *Repository) ListBudgets(ctx context.Context) ([]Budget, error) {
 		}
 		out = append(out, b)
 	}
-	return out, rows.Err()
+
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if r.cache != nil {
+		if raw, err := json.Marshal(out); err == nil {
+			if err = r.cache.Set(ctx, key, raw, cache.BudgetsListTTL).Err(); err != nil {
+				log.Printf("budgets cache write: %v", err)
+			} else {
+				log.Printf("budgets cache set user=%d key=%s ttl=%s", user, key, cache.BudgetsListTTL)
+			}
+		}
+	}
+	return out, nil
 }
 func (r *Repository) GetBudget(ctx context.Context, category string) (Budget, error) {
 	var b Budget
@@ -180,8 +215,7 @@ func (r *Repository) CachedReport(ctx context.Context, from, to string, compute 
 		return compute()
 	}
 	user := security.UserID(ctx)
-	var version int64
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT version FROM ledger_versions WHERE user_id=$1),0)`, user).Scan(&version)
+	version, err := r.dataVersion(ctx)
 	if err != nil {
 		return domain.ReportSummary{}, err
 	}
@@ -205,7 +239,15 @@ func (r *Repository) CachedReport(ctx context.Context, from, to string, compute 
 	if raw, err = json.Marshal(report); err == nil {
 		if err = r.cache.Set(ctx, key, raw, r.reportTTL).Err(); err != nil {
 			log.Printf("report cache write: %v", err)
+		} else {
+			log.Printf("report cache set user=%d key=%s ttl=%s", user, key, r.reportTTL)
 		}
 	}
 	return report, nil
+}
+
+func (r *Repository) dataVersion(ctx context.Context) (int64, error) {
+	var version int64
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT version FROM ledger_versions WHERE user_id=$1),0)`, security.UserID(ctx)).Scan(&version)
+	return version, err
 }

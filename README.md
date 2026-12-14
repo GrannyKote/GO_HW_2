@@ -46,7 +46,9 @@ docker compose exec auth /app/auth healthcheck
 | `DATABASE_URL` | PostgreSQL для локальных программ и миграций |
 | `LEDGER_DATABASE_URL` | PostgreSQL внутри Compose, хост `db`; используется также Auth |
 | `REDIS_ADDR` | Redis для Ledger; в Compose `redis:6379`, локально `localhost:6379` |
-| `REPORT_CACHE_TTL` | TTL отчётов, по умолчанию `1m` |
+| `REDIS_DB` | Номер Redis DB, по умолчанию `0` |
+| `REDIS_PASSWORD` | Необязательный пароль; передаётся Ledger и Redis в Compose |
+| `REPORT_CACHE_TTL` | TTL отчётов, по умолчанию `30s` |
 | `JWT_SECRET` | Обязательный общий случайный секрет Auth/Gateway/Ledger, минимум 32 байта |
 | `JWT_TTL` | Срок токена, по умолчанию `1h`; при истечении нужно снова войти |
 | `LEDGER_ADDR` | gRPC Ledger для Gateway; в Compose `ledger:50051` |
@@ -119,6 +121,42 @@ CSV — UTF-8 с обязательным заголовком `amount,category,
 Ключ содержит пользователя, версию данных и период: `report:summary:<user>:<version>:<from>:<to>`. Изменение бюджета/транзакции увеличивает версию в той же SQL-транзакции. Старые вычисления не могут перезаписать актуальный кеш; старые ключи удаляются по TTL. Redis недоступен во время запроса — отчёт вычисляется из PostgreSQL. При запуске Ledger проверяет доступность Redis.
 
 Дважды выполните одинаковый запрос отчёта, затем добавьте транзакцию и повторите. В `docker compose logs ledger` будут `report cache miss`, затем `report cache hit`, после записи — снова `miss`. Тесты проверяют TTL, hit/miss, разделение пользователей, обновление после бюджета и траты, а также отказ кеша.
+
+## Redis: демонстрация для экзамена по нереляционным БД
+
+Ledger использует официальный клиент `github.com/redis/go-redis/v9`. Конфигурация: `REDIS_ADDR` (без env — `localhost:6379`), `REDIS_DB` (0), `REDIS_PASSWORD` (необязательно). После успешного PING логируется `redis connected addr=redis:6379 db=0`; пароль в лог не попадает. В Compose при заданном REDIS_PASSWORD Redis запускается с этим паролем, healthcheck авторизуется через REDISCLI_AUTH.
+
+Кеш списка бюджетов — JSON, ключ `budgets:all:<user>:<version>`, TTL **20 секунд**. Кеш отчёта — JSON, ключ `report:summary:<user>:<version>:<from>:<to>`, TTL **30 секунд** по умолчанию (REPORT_CACHE_TTL). Пользователь в ключе обеспечивает изоляцию аккаунтов. Версия увеличивается атомарно с записью в PostgreSQL: после SetBudget следующий ListBudgets и отчёт читают новую версию. Устаревший параллельный запрос может записать только старый ключ; он исчезнет по TTL. Общий ключ `budgets:all` для всех пользователей здесь небезопасен, поэтому он дополнен namespace.
+
+При промахе данные загружаются из PostgreSQL и записываются с TTL; при попадании JSON десериализуется и возвращается. Для определения версии читается только счётчик из БД: повторного запроса списка бюджетов или расчёта сумм на hit нет. Повреждённый JSON и ошибка Redis приводят к чтению из PostgreSQL. В логах явно видны `budgets cache miss/hit/set` и `report cache miss/hit/set`, для set указан TTL.
+
+После запуска Compose выполните:
+
+```powershell
+./scripts/demo-redis.ps1
+# Если REDIS_DB изменён: ./scripts/demo-redis.ps1 -RedisDB 3
+```
+
+[Скрипт демонстрации](scripts/demo-redis.ps1) создаёт отдельный сгенерированный аккаунт, бюджет food=1000 и трату 125. Два вызова ListBudgets показывают miss → hit, два отчёта — miss → hit (total=125, budget_percent=12.5). Затем бюджет меняется на 2000, сразу возвращаются новый лимит и 6.25%, что подтверждает инвалидацию. Скрипт выводит ключи только своего пользователя, их реальный TTL и соответствующие строки логов. Пароли и JWT в вывод не попадают. Тестовые записи остаются в отдельном аккаунте, существующие данные не очищаются.
+
+Дополнительные команды:
+
+```sh
+docker compose exec redis redis-cli PING
+docker compose logs ledger
+# Вместо полного имени ключа подставьте имя из вывода demo-redis.ps1:
+docker compose exec redis redis-cli -n 0 TTL budgets:all:USER:VERSION
+docker compose exec redis redis-cli -n 0 GET report:summary:USER:VERSION:2026-01-01:2026-01-31
+```
+
+| Критерий экзамена | Подтверждение |
+|---|---|
+| Redis запущен, параметры REDIS_* (1) | Compose Redis 7, PING, env, лог подключения |
+| Клиент в Ledger, отчёт с TTL (4) | internal/cache, CachedReport, JSON и SET с TTL |
+| Демонстрация hit/miss (4) | demo-redis.ps1, логи повторных HTTP-вызовов и TTL |
+| Кеш ListBudgets (1) | JSON, TTL 20s, версия после SetBudget, тесты |
+
+Тесты на отдельной мигрированной БД (`LEDGER_TEST_POSTGRES_ONLY=1`) проверяют hit, истечение TTL, инвалидацию, разделение пользователей, защиту от устаревшей записи, повреждённый JSON, отказ Redis и подключение с паролем к выбранной REDIS_DB. Доступный стенд дополнительно проверяется на настоящем Redis 7 в Docker.
 
 ## Google Таблицы
 

@@ -1,0 +1,14 @@
+ledger-1  | 2026/12/14 17:11:51 redis connected addr=redis:6379 db=0
+ledger-1  | 2026/12/14 17:13:49 budgets cache miss user=2 key=budgets:all:2:1
+ledger-1  | 2026/12/14 17:13:49 budgets cache set user=2 key=budgets:all:2:1 ttl=20s
+ledger-1  | 2026/12/14 17:13:51 budgets cache hit user=2 key=budgets:all:2:1
+ledger-1  | 2026/12/14 17:13:55 report cache miss user=2 period=2026-01-01:2026-01-31
+ledger-1  | 2026/12/14 17:13:55 budgets cache miss user=2 key=budgets:all:2:2
+ledger-1  | 2026/12/14 17:13:55 budgets cache set user=2 key=budgets:all:2:2 ttl=20s
+ledger-1  | 2026/12/14 17:13:55 report cache set user=2 key=report:summary:2:2:2026-01-01:2026-01-31 ttl=30s
+ledger-1  | 2026/12/14 17:13:57 report cache hit user=2 period=2026-01-01:2026-01-31
+ledger-1  | 2026/12/14 17:14:02 budgets cache miss user=2 key=budgets:all:2:3
+ledger-1  | 2026/12/14 17:14:02 budgets cache set user=2 key=budgets:all:2:3 ttl=20s
+ledger-1  | 2026/12/14 17:14:04 report cache miss user=2 period=2026-01-01:2026-01-31
+ledger-1  | 2026/12/14 17:14:04 budgets cache hit user=2 key=budgets:all:2:3
+ledger-1  | 2026/12/14 17:14:04 report cache set user=2 key=report:summary:2:3:2026-01-01:2026-01-31 ttl=30s

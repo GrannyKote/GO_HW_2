@@ -18,10 +18,13 @@ services:
 
   redis:
     image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["sh", "-c", 'if [ -n "$$REDIS_PASSWORD" ]; then exec redis-server --requirepass "$$REDIS_PASSWORD"; else exec redis-server; fi']
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", 'if [ -n "$$REDIS_PASSWORD" ]; then export REDISCLI_AUTH="$$REDIS_PASSWORD"; else unset REDISCLI_AUTH; fi; redis-cli ping']
       interval: 5s
       timeout: 3s
       retries: 10
@@ -33,9 +36,11 @@ services:
     environment:
       DATABASE_URL: ${LEDGER_DATABASE_URL:-postgres://postgres:postgres@db:5432/cashapp?sslmode=disable}
       REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       GRPC_PORT: ${GRPC_PORT:-50051}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env to at least 32 random bytes}
-      REPORT_CACHE_TTL: ${REPORT_CACHE_TTL:-1m}
+      REPORT_CACHE_TTL: ${REPORT_CACHE_TTL:-30s}
     expose:
       - "${GRPC_PORT:-50051}"
     depends_on:

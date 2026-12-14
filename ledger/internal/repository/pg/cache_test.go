@@ -10,6 +10,7 @@ import (
 	"ledger/internal/repository/pg"
 	"ledger/internal/service"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,7 +46,12 @@ func TestPostgresReportCacheTTLAndInvalidation(t *testing.T) {
 	if err != nil || first.GrandTotal != 0.29 {
 		t.Fatal(first, err)
 	}
-	keys := server.Keys()
+	keys := []string{}
+	for _, key := range server.Keys() {
+		if strings.HasPrefix(key, "report:summary:") {
+			keys = append(keys, key)
+		}
+	}
 	if len(keys) != 1 || server.TTL(keys[0]) <= 0 {
 		t.Fatal("cache entry with TTL missing", keys)
 	}
@@ -79,7 +85,7 @@ func TestPostgresReportCacheTTLAndInvalidation(t *testing.T) {
 	if err != nil || afterExpense.GrandTotal != 0.30 {
 		t.Fatal("expense cache invalidation", afterExpense, err)
 	}
-	server.Close() // Cache outages must not prevent reports from using PostgreSQL.
+	server.SetError("ERR cache unavailable") // Redis failures must not prevent reports from using PostgreSQL.
 	fallback, err := svc.GetReportSummary(user, from, to)
 	if err != nil || fallback.GrandTotal != 0.30 {
 		t.Fatal("cache failure fallback", fallback, err)
