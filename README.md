@@ -61,7 +61,9 @@ docker compose exec auth /app/auth healthcheck
 
 ## API и авторизация
 
-Полная спецификация: [OpenAPI 3.0](gateway/openapi/openapi.json), также `GET /openapi.json`. Её можно открыть в Swagger Editor или импортировать в Postman. Без JWT доступны только `/ping`, `/openapi.json`, регистрация и вход. Все `/api/*` требуют `Authorization: Bearer <token>`.
+Интерактивный Swagger UI: **http://localhost:8080/docs/**. Откройте регистрацию или вход, выполните запрос через Try it out, скопируйте access_token и вставьте его в Authorize (без префикса Bearer). Статика включена в Gateway и работает без CDN.
+
+Полная спецификация: [OpenAPI 3.0](gateway/openapi/openapi.json), также `GET /openapi.json`. Её можно открыть в Swagger Editor или импортировать в Postman. Без JWT доступны `/`, `/docs/*`, `/ping`, `/openapi.json`, регистрация и вход. Все `/api/*` требуют `Authorization: Bearer <token>`.
 
 Пример PowerShell:
 

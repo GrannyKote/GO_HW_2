@@ -7,7 +7,8 @@
   },
   "servers": [
     {
-      "url": "http://localhost:8080"
+      "url": "/",
+      "description": "Current API Gateway"
     }
   ],
   "security": [

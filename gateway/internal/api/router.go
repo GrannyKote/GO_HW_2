@@ -12,6 +12,11 @@ func NewRouter(h *Handler) http.Handler { return NewRouterWithTimeout(h, Default
 
 func NewRouterWithTimeout(h *Handler, timeout time.Duration) http.Handler {
 	r := chi.NewRouter()
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/docs/", http.StatusFound) })
+	r.Get("/docs", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/docs/", http.StatusPermanentRedirect)
+	})
+	r.Handle("/docs/*", http.StripPrefix("/docs/", openapi.UI()))
 	r.Get("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(openapi.JSON)

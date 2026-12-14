@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Личные траты — Swagger UI</title>
+  <link rel="stylesheet" href="./swagger-ui.css">
+  <style>body{margin:0;background:#fafafa}.api-intro{max-width:1460px;margin:auto;padding:20px 20px 0;font:15px/1.5 system-ui,sans-serif;color:#3b4151}.api-intro h1{font-size:24px;margin:0 0 8px}.api-intro p{margin:0}.api-intro code{background:#eee;padding:2px 5px;border-radius:4px}</style>
+</head>
+<body>
+  <header class="api-intro">
+    <h1>Система аналитики личных трат</h1>
+    <p>Получите токен через <code>/auth/register</code> или <code>/auth/login</code>, затем нажмите <strong>Authorize</strong> и вставьте <code>access_token</code> без слова Bearer.</p>
+  </header>
+  <div id="swagger-ui"></div>
+  <script src="./swagger-ui-bundle.js"></script>
+  <script>
+    window.onload = function () {
+      window.ui = SwaggerUIBundle({
+        url: '/openapi.json',
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        displayRequestDuration: true,
+        validatorUrl: null,
+        presets: [SwaggerUIBundle.presets.apis],
+        layout: 'BaseLayout'
+      });
+    };
+  </script>
+</body>
+</html>
