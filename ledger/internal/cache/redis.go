@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -37,7 +36,3 @@ func envOr(key, fallback string) string {
 	}
 	return fallback
 }
-
-const (
-	BudgetsListTTL = 20 * time.Second
-)

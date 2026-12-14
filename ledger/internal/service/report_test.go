@@ -151,7 +151,7 @@ func TestBudgetWaitCanBeCanceled(t *testing.T) {
 	defer s.release("food")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	_, err := s.AddTransaction(ctx, Transaction{Amount: 1, Category: "food"})
+	_, err := s.AddTransaction(ctx, Transaction{Amount: 1, Category: "food", Date: "2026-01-01"})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err=%v", err)
 	}

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"finance/shared/security"
 	"gateway/internal/api"
+	"gateway/internal/authclient"
 	"gateway/internal/ledgerclient"
 	"log"
 	"net"
@@ -12,13 +14,26 @@ import (
 )
 
 func main() {
+	tokens, err := security.FromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	authAddress := os.Getenv("AUTH_ADDR")
+	if authAddress == "" {
+		authAddress = "127.0.0.1:50052"
+	}
+	authClient, closeAuth, err := authclient.New(authAddress)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer closeAuth()
 	timeout, err := api.RequestTimeoutFromEnv()
 	if err != nil {
 		log.Fatal(err)
 	}
 	address := os.Getenv("LEDGER_ADDR")
 	if address == "" {
-		address = "localhost:50051"
+		address = "127.0.0.1:50051"
 	}
 	startupTimeout := 5 * time.Second
 	if value := os.Getenv("LEDGER_CONNECT_TIMEOUT"); value != "" {
@@ -39,7 +54,7 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	server := &http.Server{Addr: net.JoinHostPort("", port), Handler: api.NewRouterWithTimeout(api.NewHandler(svc), timeout), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: net.JoinHostPort("", port), Handler: api.NewAuthenticatedRouter(api.NewHandler(svc), authClient, tokens, timeout), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("Gateway listening on %s", server.Addr)
 	if err = server.ListenAndServe(); err != nil {
 		log.Fatal(err)

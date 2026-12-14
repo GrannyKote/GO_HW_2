@@ -71,10 +71,10 @@ func TestBulkImportBudgetAndErrorIndexes(t *testing.T) {
 	r.budgets["food"] = Budget{Category: "food", Limit: 100}
 	items := make([]Transaction, 42)
 	for i := range 40 {
-		items[i] = Transaction{Amount: 10, Category: "food"}
+		items[i] = Transaction{Amount: 10, Category: "food", Date: "2026-01-01"}
 	}
-	items[40] = Transaction{Amount: 0, Category: "food"}
-	items[41] = Transaction{Amount: 1}
+	items[40] = Transaction{Amount: 0, Category: "food", Date: "2026-01-01"}
+	items[41] = Transaction{Amount: 1, Date: "2026-01-01"}
 	summary, err := s.BulkImport(context.Background(), items, 8)
 	if err != nil || summary.Accepted != 10 || summary.Rejected != 32 || summary.Unprocessed != 0 || len(summary.Errors) != 32 {
 		t.Fatalf("summary=%+v err=%v", summary, err)
@@ -121,7 +121,7 @@ func TestBulkImportWorkerBoundAndParallelism(t *testing.T) {
 		gate := s.categoryGate(category)
 		if !seen[gate] {
 			seen[gate] = true
-			items = append(items, Transaction{Amount: 1, Category: category})
+			items = append(items, Transaction{Amount: 1, Category: category, Date: "2026-01-01"})
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -153,7 +153,7 @@ func TestBulkImportPartialCancellation(t *testing.T) {
 		}
 		return nil
 	}
-	items := []Transaction{{Amount: 1, Category: "food"}, {Amount: 1, Category: "food", Description: "block"}, {Amount: 1, Category: "food"}}
+	items := []Transaction{{Amount: 1, Category: "food", Date: "2026-01-01"}, {Amount: 1, Category: "food", Description: "block", Date: "2026-01-01"}, {Amount: 1, Category: "food", Date: "2026-01-01"}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	type outcome struct {
@@ -201,7 +201,7 @@ func TestBulkImportInputsAndStorageFailure(t *testing.T) {
 		t.Fatalf("canceled: %+v %v", summary, err)
 	}
 	r.beforeInsert = func(context.Context, Transaction) error { return errors.New("storage failed") }
-	summary, err = s.BulkImport(context.Background(), []Transaction{{Amount: 1, Category: "food"}}, 4)
+	summary, err = s.BulkImport(context.Background(), []Transaction{{Amount: 1, Category: "food", Date: "2026-01-01"}}, 4)
 	if err != nil || summary.Accepted != 0 || summary.Rejected != 1 || summary.Errors[0].Error != "storage failed" {
 		t.Fatalf("storage: %+v %v", summary, err)
 	}

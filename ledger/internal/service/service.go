@@ -9,6 +9,8 @@ import (
 	"io"
 	"ledger/internal/domain"
 	"log"
+	"math"
+	"sort"
 	"sync"
 	"time"
 )
@@ -67,6 +69,12 @@ func (s *application) AddTransaction(ctx context.Context, tx Transaction) (Trans
 		return Transaction{}, err
 	}
 	defer s.release(tx.Category)
+	// PostgreSQL implements the whole check-and-insert transaction, across processes.
+	if atomic, ok := s.expenses.(interface {
+		AddWithinBudget(context.Context, Transaction) (Transaction, error)
+	}); ok {
+		return atomic.AddWithinBudget(ctx, tx)
+	}
 	b, err := s.budgets.GetBudget(ctx, tx.Category)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return Transaction{}, err
@@ -76,7 +84,7 @@ func (s *application) AddTransaction(ctx context.Context, tx Transaction) (Trans
 		if err != nil {
 			return Transaction{}, err
 		}
-		if spent+tx.Amount > b.Limit {
+		if int64(math.Round(spent*100))+int64(math.Round(tx.Amount*100)) > int64(math.Round(b.Limit*100)) {
 			return Transaction{}, ErrBudgetExceeded
 		}
 	}
@@ -109,6 +117,15 @@ func (s *application) GetReportSummary(ctx context.Context, from, to string) (Re
 	if err := ValidateReportRange(from, to); err != nil {
 		return ReportSummary{}, ValidationError{Err: err}
 	}
+	if cached, ok := s.reports.(interface {
+		CachedReport(context.Context, string, string, func() (ReportSummary, error)) (ReportSummary, error)
+	}); ok {
+		return cached.CachedReport(ctx, from, to, func() (ReportSummary, error) { return s.calculateReport(ctx, from, to) })
+	}
+	return s.calculateReport(ctx, from, to)
+}
+
+func (s *application) calculateReport(ctx context.Context, from, to string) (ReportSummary, error) {
 	start, _ := time.Parse("2006-01-02", from)
 	end, _ := time.Parse("2006-01-02", to)
 	if err := ctx.Err(); err != nil {
@@ -127,6 +144,25 @@ func (s *application) GetReportSummary(ctx context.Context, from, to string) (Re
 	categories, err := s.reports.ListCategories(workCtx, start, end)
 	if err != nil {
 		return ReportSummary{}, err
+	}
+	limits := map[string]float64{}
+	if s.budgets != nil {
+		budgets, err := s.budgets.ListBudgets(workCtx)
+		if err != nil {
+			return ReportSummary{}, err
+		}
+		known := map[string]bool{}
+		for _, category := range categories {
+			known[category] = true
+		}
+		for _, b := range budgets {
+			limits[b.Category] = b.Limit
+			if !known[b.Category] {
+				categories = append(categories, b.Category)
+				known[b.Category] = true
+			}
+		}
+		sort.Strings(categories)
 	}
 	type result struct {
 		total float64
@@ -164,10 +200,16 @@ func (s *application) GetReportSummary(ctx context.Context, from, to string) (Re
 		}
 	}
 	summary := ReportSummary{From: from, To: to, Categories: make([]domain.ReportCategoryRow, 0, len(categories))}
+	var grandCents int64
 	for i, category := range categories {
-		summary.Categories = append(summary.Categories, domain.ReportCategoryRow{Category: category, Total: results[i].total})
-		summary.GrandTotal += results[i].total
+		row := domain.ReportCategoryRow{Category: category, Total: results[i].total, Budget: limits[category]}
+		if row.Budget > 0 {
+			row.BudgetPercent = math.Round(row.Total/row.Budget*10000) / 100
+		}
+		summary.Categories = append(summary.Categories, row)
+		grandCents += int64(math.Round(results[i].total * 100))
 	}
+	summary.GrandTotal = float64(grandCents) / 100
 	return summary, nil
 }
 func reportHeartbeat(ctx context.Context, done chan<- struct{}) {
@@ -211,10 +253,10 @@ func ValidateReportRange(from, to string) error {
 	if from == "" || to == "" {
 		return fmt.Errorf("from and to query parameters are required (YYYY-MM-DD)")
 	}
-	if _, err := time.Parse("2006-01-02", from); err != nil {
+	if parsed, err := time.Parse("2006-01-02", from); err != nil || parsed.Year() < 1 {
 		return fmt.Errorf("invalid from date: use YYYY-MM-DD")
 	}
-	if _, err := time.Parse("2006-01-02", to); err != nil {
+	if parsed, err := time.Parse("2006-01-02", to); err != nil || parsed.Year() < 1 {
 		return fmt.Errorf("invalid to date: use YYYY-MM-DD")
 	}
 	start, _ := time.Parse("2006-01-02", from)

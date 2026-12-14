@@ -30,6 +30,8 @@ func TestServiceErrorHTTPMapping(t *testing.T) {
 		{"budget validation", "/api/budgets", `{}`, ledger.ValidationError{Err: errors.New("budget limit must be positive")}, 400, "budget limit must be positive"},
 		{"budget exceeded", "/api/transactions", `{}`, ledger.ErrBudgetExceeded, 409, "budget exceeded"},
 		{"storage failure", "/api/transactions", `{}`, errors.New("private storage details"), 500, "internal server error"},
+		{"unavailable", "/api/transactions", `{}`, ledger.ErrUnavailable, 503, "ledger service unavailable"},
+		{"expired in transit", "/api/transactions", `{}`, ledger.ErrUnauthorized, 401, "valid bearer token required"},
 		{"invalid JSON", "/api/transactions", `{`, nil, 400, "invalid JSON body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

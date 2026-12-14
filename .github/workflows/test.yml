@@ -1,0 +1,36 @@
+name: Tests
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cashapp_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cashapp_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/cashapp_test?sslmode=disable
+      LEDGER_TEST_POSTGRES_ONLY: "1"
+      LEDGER_SYSTEM_TEST: "1"
+      JWT_SECRET: ci-only-test-secret-at-least-32-bytes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.1"
+          cache-dependency-path: "**/go.sum"
+      - run: make build
+      - run: go run ./ledger/cmd/migrate
+      - run: go vet ./shared/... ./auth/... ./ledger/... ./gateway/...
+      - run: go test -race -count=1 -timeout 120s -p 1 -coverprofile=cover.out ./shared/... ./auth/... ./ledger/... ./gateway/...
+      - run: docker compose config --quiet
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: cover.out

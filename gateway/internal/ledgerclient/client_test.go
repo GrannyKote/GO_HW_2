@@ -22,7 +22,7 @@ func (s stubRPC) BulkImport(context.Context, *pb.BulkImportRequest, ...grpc.Call
 	return nil, s.err
 }
 func TestStatusMapping(t *testing.T) {
-	for _, code := range []codes.Code{codes.InvalidArgument, codes.FailedPrecondition, codes.Aborted, codes.DeadlineExceeded, codes.Canceled, codes.Internal, codes.Unavailable} {
+	for _, code := range []codes.Code{codes.InvalidArgument, codes.FailedPrecondition, codes.Aborted, codes.DeadlineExceeded, codes.Canceled, codes.Internal, codes.Unavailable, codes.Unauthenticated} {
 		c := &client{rpc: stubRPC{err: status.Error(code, "private transport details")}}
 		_, err := c.AddTransaction(context.Background(), Transaction{})
 		switch code {
@@ -41,6 +41,14 @@ func TestStatusMapping(t *testing.T) {
 			}
 		case codes.Canceled:
 			if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		case codes.Unavailable:
+			if !errors.Is(err, ErrUnavailable) {
+				t.Fatal(err)
+			}
+		case codes.Unauthenticated:
+			if !errors.Is(err, ErrUnauthorized) {
 				t.Fatal(err)
 			}
 		default:

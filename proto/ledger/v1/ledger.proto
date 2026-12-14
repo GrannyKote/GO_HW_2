@@ -16,7 +16,7 @@ message CreateBudgetRequest { Budget budget = 1; }
 message ListTransactionsResponse { repeated Transaction transactions = 1; }
 message ListBudgetsResponse { repeated Budget budgets = 1; }
 message ReportSummaryRequest { string from = 1; string to = 2; }
-message ReportSummaryResponse { map<string, double> totals = 1; }
+message ReportSummaryResponse { map<string, double> totals = 1; map<string, double> budgets = 2; }
 message BulkImportRequest { repeated Transaction transactions = 1; int32 workers = 2; }
 message ImportError { int32 index = 1; string error = 2; }
 message BulkImportResponse {

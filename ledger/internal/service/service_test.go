@@ -47,7 +47,7 @@ func TestBudgetRule(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &memory{budget: Budget{Category: "food", Limit: 100}, spent: tc.spent, missing: tc.missing}
 			s := New(m, m, nil)
-			_, err := s.AddTransaction(context.Background(), Transaction{Amount: tc.amount, Category: "food"})
+			_, err := s.AddTransaction(context.Background(), Transaction{Amount: tc.amount, Category: "food", Date: "2026-01-01"})
 			if !errors.Is(err, tc.want) || m.inserts != tc.inserts {
 				t.Fatalf("err=%v inserts=%d", err, m.inserts)
 			}
@@ -58,12 +58,12 @@ func TestValidationAndRepositoryFailure(t *testing.T) {
 	failure := errors.New("storage unavailable")
 	m := &memory{err: failure}
 	s := New(m, m, nil)
-	_, err := s.AddTransaction(context.Background(), Transaction{Amount: 0, Category: "food"})
+	_, err := s.AddTransaction(context.Background(), Transaction{Amount: 0, Category: "food", Date: "2026-01-01"})
 	var validation ValidationError
 	if !errors.As(err, &validation) || m.inserts != 0 {
 		t.Fatalf("validation: %v", err)
 	}
-	_, err = s.AddTransaction(context.Background(), Transaction{Amount: 1, Category: "food"})
+	_, err = s.AddTransaction(context.Background(), Transaction{Amount: 1, Category: "food", Date: "2026-01-01"})
 	if !errors.Is(err, failure) || m.inserts != 0 {
 		t.Fatalf("storage: %v", err)
 	}

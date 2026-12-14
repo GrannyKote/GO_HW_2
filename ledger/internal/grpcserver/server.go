@@ -79,9 +79,10 @@ func (s *Server) GetReportSummary(ctx context.Context, r *pb.ReportSummaryReques
 	if err != nil {
 		return nil, transportError(err)
 	}
-	out := &pb.ReportSummaryResponse{Totals: map[string]float64{}}
+	out := &pb.ReportSummaryResponse{Totals: map[string]float64{}, Budgets: map[string]float64{}}
 	for _, row := range report.Categories {
 		out.Totals[row.Category] = row.Total
+		out.Budgets[row.Category] = row.Budget
 	}
 	return out, nil
 }

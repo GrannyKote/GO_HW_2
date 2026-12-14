@@ -31,8 +31,10 @@ type ReportRepository interface {
 
 // ReportCategoryRow is spending aggregated for one category.
 type ReportCategoryRow struct {
-	Category string  `json:"category"`
-	Total    float64 `json:"total"`
+	Category      string  `json:"category"`
+	Total         float64 `json:"total"`
+	Budget        float64 `json:"budget"`
+	BudgetPercent float64 `json:"budget_percent"`
 }
 
 // ReportSummary is an expenses report for a date range.

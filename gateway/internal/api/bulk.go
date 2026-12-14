@@ -26,8 +26,13 @@ func (h *Handler) BulkTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	var requests []CreateTransactionRequest
 	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&requests); err != nil || requests == nil {
 		writeError(w, 400, "body must be a JSON array of transactions")
+		return
+	}
+	if len(requests) > 10000 {
+		writeError(w, 400, "bulk supports at most 10000 rows")
 		return
 	}
 	var extra any
@@ -52,6 +57,9 @@ func (h *Handler) BulkTransactions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeContextError(w, err) {
+			return
+		}
 		var validation ledger.ValidationError
 		if errors.As(err, &validation) {
 			writeError(w, 400, err.Error())

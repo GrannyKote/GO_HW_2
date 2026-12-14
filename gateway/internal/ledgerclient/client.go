@@ -3,6 +3,7 @@ package ledgerclient
 import (
 	"context"
 	"errors"
+	"finance/shared/security"
 	pb "gateway/ledger/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -10,6 +11,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
+	"math"
 	"sort"
 )
 
@@ -33,8 +35,10 @@ type Budget struct {
 	Limit    float64
 }
 type ReportCategoryRow struct {
-	Category string  `json:"category"`
-	Total    float64 `json:"total"`
+	Category      string  `json:"category"`
+	Total         float64 `json:"total"`
+	Budget        float64 `json:"budget"`
+	BudgetPercent float64 `json:"budget_percent"`
 }
 type ReportSummary struct {
 	From       string              `json:"from"`
@@ -58,6 +62,8 @@ func (e ValidationError) Error() string { return e.Err.Error() }
 func (e ValidationError) Unwrap() error { return e.Err }
 
 var ErrBudgetExceeded = errors.New("budget exceeded")
+var ErrUnauthorized = errors.New("unauthorized")
+var ErrUnavailable = errors.New("ledger service unavailable")
 
 const DefaultImportWorkers = 4
 const MaxImportWorkers = 64
@@ -66,7 +72,7 @@ type client struct{ rpc pb.LedgerServiceClient }
 
 // New waits for transport readiness within the supplied startup context.
 func New(ctx context.Context, address string) (Service, func(), error) {
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(security.ForwardToken))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -98,6 +104,10 @@ func fromError(err error) error {
 		return ErrBudgetExceeded
 	case codes.Canceled:
 		return context.Canceled
+	case codes.Unauthenticated:
+		return ErrUnauthorized
+	case codes.Unavailable:
+		return ErrUnavailable
 	case codes.DeadlineExceeded:
 		return context.DeadlineExceeded
 	default:
@@ -154,11 +164,17 @@ func (c *client) GetReportSummary(ctx context.Context, from, to string) (ReportS
 		categories = append(categories, category)
 	}
 	sort.Strings(categories)
+	var grandCents int64
 	for _, category := range categories {
 		total := out.Totals[category]
-		summary.Categories = append(summary.Categories, ReportCategoryRow{Category: category, Total: total})
-		summary.GrandTotal += total
+		row := ReportCategoryRow{Category: category, Total: total, Budget: out.Budgets[category]}
+		if row.Budget > 0 {
+			row.BudgetPercent = math.Round(total/row.Budget*10000) / 100
+		}
+		summary.Categories = append(summary.Categories, row)
+		grandCents += int64(math.Round(total * 100))
 	}
+	summary.GrandTotal = float64(grandCents) / 100
 	return summary, nil
 }
 func importSummary(out *pb.BulkImportResponse) ImportSummary {

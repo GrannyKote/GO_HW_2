@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"finance/shared/security"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
@@ -25,7 +26,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		conn, err := grpc.NewClient(net.JoinHostPort("localhost", port), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(net.JoinHostPort("127.0.0.1", port), grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -50,7 +51,11 @@ func main() {
 		log.Fatal(err)
 	}
 	defer listener.Close()
-	server := grpc.NewServer()
+	tokens, err := security.FromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	server := grpc.NewServer(grpc.UnaryInterceptor(tokens.Unary))
 	pb.RegisterLedgerServiceServer(server, grpcserver.New(svc))
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(server, healthServer)

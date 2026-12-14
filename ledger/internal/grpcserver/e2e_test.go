@@ -3,6 +3,7 @@ package grpcserver
 import (
 	"context"
 	"encoding/json"
+	"finance/shared/security"
 	"fmt"
 	"google.golang.org/grpc"
 	"io"
@@ -41,7 +42,10 @@ func TestGatewayProcessThroughGRPCToPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rpc := grpc.NewServer()
+	secret := strings.Repeat("e", 32)
+	tokens, _ := security.New(secret, time.Hour)
+	token, _ := tokens.Issue(1)
+	rpc := grpc.NewServer(grpc.UnaryInterceptor(tokens.Unary))
 	pb.RegisterLedgerServiceServer(rpc, New(svc))
 	go rpc.Serve(listener)
 	defer rpc.Stop()
@@ -66,7 +70,7 @@ func TestGatewayProcessThroughGRPCToPostgres(t *testing.T) {
 		t.Fatalf("build Gateway first (make build), or set GATEWAY_BINARY: %v", err)
 	}
 	command := exec.CommandContext(ctx, binary)
-	command.Env = append(os.Environ(), "LEDGER_ADDR="+listener.Addr().String(), fmt.Sprintf("HTTP_PORT=%d", port), "REQUEST_TIMEOUT=200ms")
+	command.Env = append(os.Environ(), "LEDGER_ADDR="+listener.Addr().String(), fmt.Sprintf("HTTP_PORT=%d", port), "REQUEST_TIMEOUT=200ms", "JWT_SECRET="+secret)
 	logFile, err := os.Create(filepath.Join(t.TempDir(), "gateway.log"))
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +106,7 @@ func TestGatewayProcessThroughGRPCToPostgres(t *testing.T) {
 			t.Fatal(e)
 		}
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+token)
 		response, e := client.Do(r)
 		if e != nil {
 			t.Fatal(e)
@@ -151,6 +156,6 @@ func TestGatewayProcessThroughGRPCToPostgres(t *testing.T) {
 	}
 	request("GET", path, "", 200)
 	rpc.Stop()
-	request("GET", "/api/transactions", "", 500)
-	t.Log("HTTP -> gRPC -> PostgreSQL: CRUD, report, bulk, 400/409/504/500 verified")
+	request("GET", "/api/transactions", "", 503)
+	t.Log("HTTP -> gRPC -> PostgreSQL: CRUD, report, bulk, 400/409/504/503 verified")
 }

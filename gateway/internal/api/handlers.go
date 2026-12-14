@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -17,7 +16,7 @@ func NewHandler(s ledger.Service) *Handler {
 
 func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	var req CreateTransactionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -63,7 +62,7 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) SetBudget(w http.ResponseWriter, r *http.Request) {
 	var req CreateBudgetRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -123,6 +122,14 @@ func (h *Handler) ReportSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeContextError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, ledger.ErrUnavailable) {
+		writeError(w, 503, "ledger service unavailable")
+		return true
+	}
+	if errors.Is(err, ledger.ErrUnauthorized) {
+		writeError(w, 401, "valid bearer token required")
+		return true
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		writeError(w, http.StatusGatewayTimeout, "request canceled or timed out")
 		return true
